@@ -1,0 +1,26 @@
+[package]
+name = "chuanr"
+version = "0.1.0"
+edition = "2021"
+description = "Windows serial port utility built with GPUI"
+authors = ["SHAOLIMING"]
+license = "MIT"
+build = "build.rs"
+
+[dependencies]
+gpui = "0.2.2"
+gpui-component = "0.4.0"
+gpui-component-assets = "0.4.0"
+serialport = "4.7"
+crossbeam-channel = "0.5"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+encoding_rs = "0.8"
+anyhow = "1"
+
+[build-dependencies]
+winresource = "0.1"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

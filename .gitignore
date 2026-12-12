@@ -1,0 +1,15 @@
+/target
+/logs/
+.cursor/
+DESIGN.md
+ux-preview.html
+/src-tauri/target
+**/*.rs.bk
+Cargo.lock
+src-tauri/Cargo.lock
+.idea/
+.vscode/
+*.pdb
+*.exe
+.DS_Store
+src-tauri/gen
