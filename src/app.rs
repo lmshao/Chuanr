@@ -43,6 +43,9 @@ const C_SUB: u32 = 0xf9f9f9;
 const C_DIS: u32 = 0xa19f9d;
 /// Fixed toolbar width for Connect / Connecting… / Disconnect (scheme B).
 const CONN_BTN_WIDTH_PX: f32 = 124.;
+/// Send composer (scheme B): compact single-line input and primary Send control.
+const SEND_BTN_W_PX: f32 = 72.;
+const SEND_BTN_H_PX: f32 = 32.;
 
 fn write_log_to_path(path: &Path, contents: &str) -> Result<(), String> {
     std::fs::write(path, contents).map_err(|e| e.to_string())
@@ -204,10 +207,7 @@ impl ChuanrApp {
             .collect();
 
         let send_input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .multi_line()
-                .rows(3)
-                .placeholder("Type payload to send… (Ctrl+Enter)")
+            InputState::new(window, cx).placeholder("Type to send… (Enter)")
         });
         let loop_ms_input = cx.new(|cx| {
             let mut s = InputState::new(window, cx);
@@ -280,7 +280,7 @@ impl ChuanrApp {
         this.push_info("Ready — select a COM port and click Connect");
 
         cx.subscribe(&send_input, |this, _, event, cx| {
-            if let InputEvent::PressEnter { secondary: true } = event {
+            if matches!(event, InputEvent::PressEnter { .. }) {
                 this.send_draft(cx);
             }
         })
@@ -1417,7 +1417,7 @@ impl Render for ChuanrApp {
             .collect();
 
         v_flex()
-            .id("root")
+            .id("app-shell")
             .relative()
             .size_full()
             .bg(rgb(C_CANVAS))
@@ -2514,12 +2514,13 @@ impl ChuanrApp {
         connected: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let _ = this.clone();
+        let send_input = self.send_input.clone();
         v_flex()
+            .id("send-composer")
             .w_full()
             .flex_none()
             .px(px(10.))
-            .pb(px(8.))
+            .pb(px(6.))
             .child(
                 v_flex()
                     .w_full()
@@ -2527,13 +2528,12 @@ impl ChuanrApp {
                     .border_1()
                     .border_color(rgb(C_HAIR))
                     .rounded_md()
-                    .overflow_hidden()
                     .child(
                         h_flex()
                             .items_center()
                             .justify_between()
-                            .px(px(10.))
-                            .py(px(6.))
+                            .px(px(8.))
+                            .py(px(4.))
                             .border_b_1()
                             .border_color(rgb(C_HAIR))
                             .child(
@@ -2610,33 +2610,47 @@ impl ChuanrApp {
                         h_flex()
                             .items_center()
                             .gap_2()
-                            .p(px(8.))
+                            .px(px(8.))
+                            .pt(px(4.))
+                            .pb(px(6.))
                             .child(
                                 div()
+                                    .id("send-input-wrap")
                                     .flex_1()
-                                    .h(px(62.))
+                                    .min_w_0()
+                                    .min_h(px(SEND_BTN_H_PX))
+                                    .flex()
+                                    .items_center()
+                                    .on_mouse_down(MouseButton::Left, {
+                                        let send_input = send_input.clone();
+                                        move |_, window, cx| {
+                                            send_input.update(cx, |state, cx| {
+                                                state.focus(window, cx);
+                                            });
+                                        }
+                                    })
                                     .child(
                                         Input::new(&self.send_input)
-                                            .h_full()
                                             .w_full()
-                                            .disabled(!connected),
+                                            .with_size(Size::Small),
                                     ),
                             )
                             .child(
                                 div()
                                     .id("send-main")
-                                    .w(px(88.))
-                                    .h(px(62.))
+                                    .flex_none()
+                                    .w(px(SEND_BTN_W_PX))
+                                    .h(px(SEND_BTN_H_PX))
                                     .rounded_sm()
                                     .border_1()
                                     .border_color(rgb(C_ACCENT))
                                     .bg(rgb(C_ACCENT))
                                     .flex()
-                                    .flex_col()
                                     .items_center()
                                     .justify_center()
-                                    .gap(px(2.))
+                                    .text_size(px(12.))
                                     .text_color(rgb(0xffffff))
+                                    .font_weight(gpui::FontWeight::MEDIUM)
                                     .when(connected, |el| {
                                         el.cursor_pointer()
                                             .hover(|s| s.bg(rgb(0x115ea3)))
@@ -2650,18 +2664,7 @@ impl ChuanrApp {
                                     .when(!connected, |el| {
                                         el.opacity(0.5).cursor_default()
                                     })
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .font_weight(gpui::FontWeight::MEDIUM)
-                                            .child("Send"),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_size(px(10.))
-                                            .opacity(0.85)
-                                            .child("Ctrl+Enter"),
-                                    ),
+                                    .child("Send"),
                             ),
                     ),
             )
