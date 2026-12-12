@@ -30,7 +30,8 @@ fn apply_chuanr_theme(cx: &mut App) {
     theme.colors.primary_foreground = rgb(0xffffff).into();
     theme.colors.accent = rgb(0xebf3fc).into();
     theme.colors.muted = rgb(0xf9f9f9).into();
-    theme.colors.muted_foreground = rgb(0x605e5c).into();
+    // Lighter than label text (0x605e5c); used for input placeholders.
+    theme.colors.muted_foreground = rgb(0xa19f9d).into();
     theme.colors.foreground = rgb(0x1f1f1f).into();
 }
 

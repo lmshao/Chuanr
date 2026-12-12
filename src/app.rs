@@ -50,6 +50,8 @@ const SEND_BTN_W_PX: f32 = 72.;
 const SEND_BTN_H_PX: f32 = 32.;
 pub const APP_WINDOW_TITLE: &str = "Chuanr — Serial Port Tool";
 pub const APP_SUBTITLE: &str = "Serial Port Tool";
+const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+const BUILD_DATE: &str = env!("CHUANR_BUILD_DATE");
 const GITHUB_REPO_URL: &str = "https://github.com/lmshao/Chuanr";
 
 fn about_logo_image() -> Arc<Image> {
@@ -2825,31 +2827,54 @@ impl ChuanrApp {
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(|_, _, cx| cx.stop_propagation())
                         .child(
-                            v_flex()
+                            h_flex()
                                 .w_full()
-                                .items_center()
-                                .gap_2()
-                                .pb_1()
+                                .justify_center()
+                                .py_1()
                                 .child(
-                                    img(logo)
-                                        .id("about-logo")
-                                        .w(px(72.))
-                                        .h(px(72.))
-                                        .rounded_md()
-                                        .overflow_hidden(),
-                                )
-                                .child(
-                                    div()
-                                        .text_sm()
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .text_color(rgb(C_PRI))
-                                        .child("Chuanr"),
-                                )
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(rgb(C_SEC))
-                                        .child(APP_SUBTITLE),
+                                    h_flex()
+                                        .items_center()
+                                        .gap(px(40.))
+                                        .child(
+                                            img(logo)
+                                                .id("about-logo")
+                                                .flex_none()
+                                                .w(px(56.))
+                                                .h(px(56.))
+                                                .rounded_md()
+                                                .overflow_hidden(),
+                                        )
+                                        .child(
+                                            v_flex()
+                                                .flex_none()
+                                                .gap_1()
+                                                .child(
+                                                    h_flex()
+                                                        .items_center()
+                                                        .gap(px(6.))
+                                                        .child(
+                                                            div()
+                                                                .text_size(px(15.))
+                                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                                .text_color(rgb(C_PRI))
+                                                                .child("Chuanr"),
+                                                        )
+                                                        .child(
+                                                            div()
+                                                                .text_size(px(15.))
+                                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                                .text_color(rgb(C_DIS))
+                                                                .child("串儿"),
+                                                        ),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .text_color(rgb(C_SEC))
+                                                        .whitespace_nowrap()
+                                                        .child(APP_SUBTITLE),
+                                                ),
+                                        ),
                                 ),
                         )
                         .child(
@@ -2865,7 +2890,15 @@ impl ChuanrApp {
                                         .child(
                                             div().text_xs().text_color(rgb(C_SEC)).child("Version"),
                                         )
-                                        .child(div().text_xs().child("0.1.0")),
+                                        .child(div().text_xs().child(APP_VERSION)),
+                                )
+                                .child(
+                                    h_flex()
+                                        .justify_between()
+                                        .child(
+                                            div().text_xs().text_color(rgb(C_SEC)).child("Built"),
+                                        )
+                                        .child(div().text_xs().child(BUILD_DATE)),
                                 )
                                 .child(
                                     h_flex()
