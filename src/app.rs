@@ -41,6 +41,8 @@ const C_ERR: u32 = 0xc50f1f;
 const C_PRI: u32 = 0x1f1f1f;
 const C_SUB: u32 = 0xf9f9f9;
 const C_DIS: u32 = 0xa19f9d;
+/// Fixed toolbar width for Connect / Connecting… / Disconnect (scheme B).
+const CONN_BTN_WIDTH_PX: f32 = 124.;
 
 fn write_log_to_path(path: &Path, contents: &str) -> Result<(), String> {
     std::fs::write(path, contents).map_err(|e| e.to_string())
@@ -1605,13 +1607,15 @@ impl ChuanrApp {
                         div()
                             .id("conn-btn")
                             .h(px(26.))
-                            .px_3()
+                            .w(px(CONN_BTN_WIDTH_PX))
+                            .flex_none()
                             .rounded_sm()
                             .border_1()
                             .flex()
                             .items_center()
-                            .gap_2()
+                            .justify_center()
                             .cursor_pointer()
+                            .text_size(px(12.))
                             .when(connecting, |el| {
                                 el.bg(rgb(0xffffff))
                                     .border_color(rgb(0xbc4b09))
@@ -1644,25 +1648,32 @@ impl ChuanrApp {
                                 }
                             })
                             .child(
-                                div()
-                                    .w(px(7.))
-                                    .h(px(7.))
-                                    .rounded_full()
-                                    .bg(if connected {
-                                        rgb(C_OK)
-                                    } else if connecting {
-                                        rgb(0xbc4b09)
+                                h_flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .w(px(7.))
+                                            .h(px(7.))
+                                            .flex_none()
+                                            .rounded_full()
+                                            .bg(if connected {
+                                                rgb(C_OK)
+                                            } else if connecting {
+                                                rgb(0xbc4b09)
+                                            } else {
+                                                rgb(C_DIS)
+                                            }),
+                                    )
+                                    .child(if connecting {
+                                        "Connecting…"
+                                    } else if connected {
+                                        "Disconnect"
                                     } else {
-                                        rgb(C_DIS)
+                                        "Connect"
                                     }),
                             )
-                            .child(if connecting {
-                                "Connecting…"
-                            } else if connected {
-                                "Disconnect"
-                            } else {
-                                "Connect"
-                            }),
                     )
                     .child(
                         div()
