@@ -11,8 +11,8 @@ use gpui::{
 };
 use gpui_component::{
     button::{Button, ButtonVariants},
-    h_flex, input::Input, input::InputEvent, input::InputState, v_flex, ActiveTheme,
-    Icon, IconName, Sizable, Size,
+    h_flex, input::Input, input::InputEvent, input::InputState, scroll::{Scrollbar, ScrollbarShow, ScrollbarState},
+    v_flex, ActiveTheme, Icon, IconName, Sizable, Size,
 };
 
 use crate::serial::config::{
@@ -46,6 +46,8 @@ const CONN_BTN_WIDTH_PX: f32 = 124.;
 /// Send composer (scheme B): compact single-line input and primary Send control.
 const SEND_BTN_W_PX: f32 = 72.;
 const SEND_BTN_H_PX: f32 = 32.;
+/// Serial log text only (matches common Windows Terminal Consolas profile).
+const LOG_FONT_FAMILY: &str = "Consolas";
 
 fn write_log_to_path(path: &Path, contents: &str) -> Result<(), String> {
     std::fs::write(path, contents).map_err(|e| e.to_string())
@@ -147,6 +149,7 @@ pub struct ChuanrApp {
     log_lines: Vec<LogEntry>,
     rx_pending: Vec<u8>,
     log_scroll: ScrollHandle,
+    log_scrollbar_state: ScrollbarState,
     status_msg: String,
     send_hex: bool,
     eol: EolMode,
@@ -244,6 +247,7 @@ impl ChuanrApp {
             log_lines: Vec::new(),
             rx_pending: Vec::new(),
             log_scroll: ScrollHandle::new(),
+            log_scrollbar_state: ScrollbarState::default(),
             status_msg: String::new(),
             send_hex: ui.send_hex,
             loop_enabled: false,
@@ -1768,51 +1772,70 @@ impl ChuanrApp {
             .when(self.hl_bar_open, |panel| panel.child(self.render_hl_bar(this.clone(), window, cx)))
             .child(
                 div()
-                    .id("log-scroll")
                     .flex_1()
                     .min_h_0()
-                    .track_scroll(&self.log_scroll)
-                    .overflow_scroll()
-                    .p(px(10.))
-                    .text_size(px(log_font_size as f32))
-                    .font_family("Cascadia Mono")
-                    .line_height(px((log_font_size as f32 * 1.45).round()))
-                    .text_color(rgb(C_PRI))
-                    .when(lines.is_empty() && self.rx_pending.is_empty(), |col| {
-                        col.child(
-                            div()
-                                .text_color(rgb(C_SEC))
-                                .child("Ready — select a COM port and click Connect"),
-                        )
-                    })
-                    .children(lines.iter().map(|e| self.render_log_line(e)))
-                    .when(!self.rx_pending.is_empty(), |col| {
-                        let body = if matches!(self.display_mode, DisplayMode::Hex) {
-                            bytes_to_hex(&self.rx_pending)
-                        } else {
-                            bytes_to_text(&self.rx_pending, self.encoding)
-                        };
-                        col.child(
-                            h_flex()
-                                .gap_2()
-                                .flex_wrap()
-                                .child(
+                    .relative()
+                    .child(
+                        div()
+                            .id("log-scroll")
+                            .absolute()
+                            .size_full()
+                            .track_scroll(&self.log_scroll)
+                            .overflow_scroll()
+                            .p(px(10.))
+                            .pr(px(14.))
+                            .text_size(px(log_font_size as f32))
+                            .font_family(LOG_FONT_FAMILY)
+                            .line_height(px((log_font_size as f32 * 1.45).round()))
+                            .text_color(rgb(C_PRI))
+                            .when(lines.is_empty() && self.rx_pending.is_empty(), |col| {
+                                col.child(
                                     div()
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .text_color(rgb(C_OK))
-                                        .min_w(px(28.))
-                                        .child("RX"),
+                                        .text_color(rgb(C_SEC))
+                                        .child("Ready — select a COM port and click Connect"),
                                 )
-                                .when(
-                                    matches!(self.display_mode, DisplayMode::Text),
-                                    |r| r.child(self.render_highlighted_body(&body)),
+                            })
+                            .children(lines.iter().map(|e| self.render_log_line(e)))
+                            .when(!self.rx_pending.is_empty(), |col| {
+                                let body = if matches!(self.display_mode, DisplayMode::Hex) {
+                                    bytes_to_hex(&self.rx_pending)
+                                } else {
+                                    bytes_to_text(&self.rx_pending, self.encoding)
+                                };
+                                col.child(
+                                    h_flex()
+                                        .gap_2()
+                                        .flex_wrap()
+                                        .child(
+                                            div()
+                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                .text_color(rgb(C_OK))
+                                                .min_w(px(28.))
+                                                .child("RX"),
+                                        )
+                                        .when(
+                                            matches!(self.display_mode, DisplayMode::Text),
+                                            |r| r.child(self.render_highlighted_body(&body)),
+                                        )
+                                        .when(
+                                            matches!(self.display_mode, DisplayMode::Hex),
+                                            |r| r.child(div().child(body)),
+                                        ),
                                 )
-                                .when(
-                                    matches!(self.display_mode, DisplayMode::Hex),
-                                    |r| r.child(div().child(body)),
-                                ),
-                        )
-                    }),
+                            }),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .child(
+                                Scrollbar::vertical(
+                                    &self.log_scrollbar_state,
+                                    &self.log_scroll,
+                                )
+                                .scrollbar_show(ScrollbarShow::Always),
+                            ),
+                    ),
             )
     }
 
@@ -2038,7 +2061,6 @@ impl ChuanrApp {
             .px(px(7.))
             .rounded_sm()
             .border_1()
-            .font_family("Cascadia Mono")
             .text_xs()
             .flex()
             .items_center()
@@ -2183,7 +2205,6 @@ impl ChuanrApp {
                     .items_center()
                     .gap_1()
                     .text_xs()
-                    .font_family("Cascadia Mono")
                     .opacity(if enabled { 1.0 } else { 0.48 })
                     .bg(chip_bg)
                     .text_color(chip_fg)
@@ -2241,7 +2262,6 @@ impl ChuanrApp {
                             .px(px(5.))
                             .rounded_sm()
                             .border_1()
-                            .font_family("Cascadia Mono")
                             .text_xs()
                             .flex()
                             .items_center()
@@ -2414,7 +2434,6 @@ impl ChuanrApp {
                                                     div()
                                                         .text_size(px(10.))
                                                         .text_color(rgb(C_SEC))
-                                                        .font_family("Cascadia Mono")
                                                         .child(preview),
                                                 ),
                                         )
