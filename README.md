@@ -19,6 +19,10 @@ Native Windows serial utility built with **GPUI** + **gpui-component** and the R
 - Rust toolchain (stable)
 - Windows 10/11 (COM ports)
 
+## Configuration
+
+Settings are stored in **`chuanr.toml`** next to `chuanr.exe` (for `cargo run`, that is `target/debug/` or `target/release/`). The file holds serial defaults, Quick Send presets, highlight rules, and UI preferences. It is created/updated when you change settings and on exit.
+
 ## Run
 
 ```bash

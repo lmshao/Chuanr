@@ -1,5 +1,6 @@
 mod app;
 mod serial;
+mod settings;
 mod util;
 
 use gpui::{

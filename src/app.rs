@@ -18,10 +18,15 @@ use gpui_component::{
 use crate::serial::config::{
     DataBits, FlowControl, Parity, StopBits, SerialConfig, COMMON_BAUD_RATES,
 };
+use crate::settings::{
+    ChuanrSettings, DisplayToml, HighlightSection, QuickSendSection, SerialSection, SettingsLoad,
+    UiSection,
+};
+use crate::settings::{self, EncodingToml, EolToml};
 use crate::serial::worker::{SerialWorker, WorkerEvent};
 use crate::util::{
     bytes_to_hex, bytes_to_text, flush_rx_pending, highlight_segments, now_stamp, parse_hex_payload,
-    take_complete_lines, text_to_bytes, EolMode, HlColor, HlRule, TextEncoding, LOG_FONT_DEFAULT,
+    take_complete_lines, text_to_bytes, EolMode, HlColor, HlRule, TextEncoding,
     LOG_FONT_MAX, LOG_FONT_MIN, MAX_LOG_LINES,
 };
 
@@ -162,6 +167,7 @@ pub struct ChuanrApp {
     auto_log_writer: Option<BufWriter<File>>,
     _poll_task: Task<()>,
     _loop_task: Task<()>,
+    _settings_save: Task<()>,
 }
 
 impl ChuanrApp {
@@ -170,10 +176,30 @@ impl ChuanrApp {
         worker.start();
         let ports = SerialWorker::list_ports();
 
-        let mut config = SerialConfig::default();
-        if let Some(port) = ports.first() {
-            config.port_name = port.clone();
+        let (file_settings, settings_err) = match settings::load() {
+            SettingsLoad::Missing => (ChuanrSettings::default(), None),
+            SettingsLoad::Loaded(s) => (s, None),
+            SettingsLoad::Recovered { settings, notice } => (settings, Some(notice)),
+        };
+        let mut config = file_settings.serial.to_serial_config();
+        if config.port_name.is_empty() {
+            if let Some(port) = ports.first() {
+                config.port_name = port.clone();
+            }
         }
+        let ui = &file_settings.ui;
+        let display_mode = if matches!(ui.display, DisplayToml::Hex) {
+            DisplayMode::Hex
+        } else {
+            DisplayMode::Text
+        };
+        let encoding = ui.encoding();
+        let eol = ui.eol();
+        let hl_rules: Vec<HlRule> = file_settings
+            .highlight
+            .iter()
+            .map(|h| h.to_hl_rule())
+            .collect();
 
         let send_input = cx.new(|cx| {
             InputState::new(window, cx)
@@ -183,39 +209,22 @@ impl ChuanrApp {
         });
         let loop_ms_input = cx.new(|cx| {
             let mut s = InputState::new(window, cx);
-            s.set_value("1000", window, cx);
+            s.set_value(ui.loop_interval_ms.to_string(), window, cx);
             s
         });
         let baud_input = cx.new(|cx| {
             let mut s = InputState::new(window, cx).placeholder("Baud");
-            s.set_value("115200", window, cx);
+            s.set_value(config.baud_rate.to_string(), window, cx);
             s
         });
         let hl_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder("Add keyword…")
         });
-        let quick_sends = vec![
-            Self::new_quick_item(window, cx, "AT Check", false, "AT+GMR"),
-            Self::new_quick_item(window, cx, "Ping Frame", true, "AA 55 01 00 0D 0A"),
-            Self::new_quick_item(window, cx, "Reset MCU", false, "AT+RST"),
-        ];
-        let hl_rules = vec![
-            HlRule {
-                word: "ERROR".into(),
-                color: HlColor::Red,
-                enabled: true,
-            },
-            HlRule {
-                word: "WARN".into(),
-                color: HlColor::Amber,
-                enabled: true,
-            },
-            HlRule {
-                word: "OK".into(),
-                color: HlColor::Green,
-                enabled: true,
-            },
-        ];
+        let quick_sends: Vec<QuickSendItem> = file_settings
+            .quick_send
+            .iter()
+            .map(|q| Self::new_quick_item(window, cx, &q.name, q.hex, &q.payload))
+            .collect();
 
         let mut this = Self {
             worker,
@@ -223,40 +232,49 @@ impl ChuanrApp {
             ports,
             connected: false,
             connecting: false,
-            display_mode: DisplayMode::Text,
-            show_ts: true,
-            auto_scroll: true,
-            show_tx: true,
-            log_font_size: LOG_FONT_DEFAULT,
+            display_mode,
+            show_ts: ui.show_timestamp,
+            auto_scroll: ui.auto_scroll,
+            show_tx: ui.show_tx,
+            log_font_size: ui
+                .log_font_size
+                .clamp(LOG_FONT_MIN, LOG_FONT_MAX),
             log_lines: Vec::new(),
             rx_pending: Vec::new(),
             log_scroll: ScrollHandle::new(),
             status_msg: String::new(),
-            send_hex: false,
-            eol: EolMode::None,
+            send_hex: ui.send_hex,
             loop_enabled: false,
             loop_running: false,
             send_input: send_input.clone(),
-            loop_ms_input,
+            loop_ms_input: loop_ms_input.clone(),
             baud_input: baud_input.clone(),
             quick_sends,
-            quick_panel_open: true,
+            quick_panel_open: ui.quick_panel_open,
             open_dropdown: None,
             dropdown_bounds: [Bounds::default(); OpenDropdown::COUNT],
-            encoding: TextEncoding::Utf8,
+            encoding,
             hl_rules,
-            hl_case_sensitive: false,
+            hl_case_sensitive: ui.highlight_case_sensitive,
             hl_bar_open: false,
             hl_input: hl_input.clone(),
             hl_pick_color: HlColor::Red,
             show_about: false,
-            auto_log: false,
+            eol,
+            auto_log: ui.auto_log,
             auto_log_writer: None,
             _poll_task: Task::ready(()),
             _loop_task: Task::ready(()),
+            _settings_save: Task::ready(()),
         };
 
         this.refresh_ports_silent();
+        if ui.auto_log {
+            this.open_auto_log();
+        }
+        if let Some(msg) = settings_err {
+            this.status_msg = msg;
+        }
         this.push_info("Ready — select a COM port and click Connect");
 
         cx.subscribe(&send_input, |this, _, event, cx| {
@@ -269,7 +287,9 @@ impl ChuanrApp {
         cx.subscribe(&baud_input, |this, _, event, cx| {
             match event {
                 InputEvent::PressEnter { .. } | InputEvent::Blur => {
-                    this.apply_baud_input(cx);
+                    if this.apply_baud_input(cx) {
+                        this.request_settings_save(cx);
+                    }
                 }
                 _ => {}
             }
@@ -286,7 +306,18 @@ impl ChuanrApp {
                         enabled: true,
                     });
                     cx.notify();
+                    this.request_settings_save(cx);
                 }
+            }
+        })
+        .detach();
+
+        cx.subscribe(&loop_ms_input, |this, _, event, cx| {
+            if matches!(
+                event,
+                InputEvent::PressEnter { .. } | InputEvent::Blur
+            ) {
+                this.request_settings_save(cx);
             }
         })
         .detach();
@@ -300,7 +331,71 @@ impl ChuanrApp {
             }
         });
 
+        cx.on_app_quit(|this, cx| {
+            let _ = this.persist_settings(cx);
+            async {}
+        })
+        .detach();
+
         this
+    }
+
+    fn build_settings(&self, cx: &Context<Self>) -> ChuanrSettings {
+        ChuanrSettings {
+            serial: SerialSection::from_serial_config(&self.config),
+            ui: UiSection {
+                encoding: match self.encoding {
+                    TextEncoding::Utf8 => EncodingToml::Utf8,
+                    TextEncoding::Gbk => EncodingToml::Gbk,
+                },
+                display: match self.display_mode {
+                    DisplayMode::Text => DisplayToml::Text,
+                    DisplayMode::Hex => DisplayToml::Hex,
+                },
+                show_timestamp: self.show_ts,
+                show_tx: self.show_tx,
+                auto_scroll: self.auto_scroll,
+                log_font_size: self.log_font_size,
+                quick_panel_open: self.quick_panel_open,
+                send_hex: self.send_hex,
+                eol: match self.eol {
+                    EolMode::None => EolToml::None,
+                    EolMode::Lf => EolToml::Lf,
+                    EolMode::Cr => EolToml::Cr,
+                    EolMode::Crlf => EolToml::Crlf,
+                },
+                loop_interval_ms: self.loop_interval_ms(cx),
+                auto_log: self.auto_log,
+                highlight_case_sensitive: self.hl_case_sensitive,
+            },
+            quick_send: self
+                .quick_sends
+                .iter()
+                .map(|q| QuickSendSection {
+                    name: q.name_input.read(cx).value().to_string(),
+                    hex: q.hex,
+                    payload: q.payload_input.read(cx).value().to_string(),
+                })
+                .collect(),
+            highlight: self
+                .hl_rules
+                .iter()
+                .map(HighlightSection::from_rule)
+                .collect(),
+        }
+    }
+
+    fn persist_settings(&self, cx: &Context<Self>) -> Result<(), String> {
+        settings::save(&self.build_settings(cx))
+    }
+
+    fn request_settings_save(&mut self, cx: &mut Context<Self>) {
+        self._settings_save = cx.spawn(async move |weak, cx| {
+            Timer::after(Duration::from_millis(400)).await;
+            let _ = weak.update(cx, |app, cx| {
+                let _ = app.persist_settings(cx);
+            });
+        });
     }
 
     fn new_quick_item(
@@ -406,6 +501,7 @@ impl ChuanrApp {
             self.status_msg = "Auto Log off".into();
         }
         cx.notify();
+        self.request_settings_save(cx);
     }
 
     fn add_hl_rule(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -736,18 +832,18 @@ impl ChuanrApp {
         // GPUI opens IFileSaveDialog on the foreground executor (no App borrow during Show).
         // Blocking rfd/defer inside an update re-enters the Win32 pump and panics on App RefCell.
         let rx = cx.prompt_for_new_path(start_dir, Some(&default_name));
-        self.status_msg = "正在打开保存对话框…".into();
+        self.status_msg = "Opening save dialog…".into();
         cx.notify();
         let weak = cx.weak_entity();
         cx.spawn(async move |_, cx| {
             let status_msg = match rx.await {
                 Ok(Ok(Some(path))) => match write_log_to_path(&path, &contents) {
-                    Ok(()) => format!("日志已保存: {}", path.display()),
-                    Err(err) => format!("保存失败: {err}"),
+                    Ok(()) => format!("Log saved: {}", path.display()),
+                    Err(err) => format!("Save failed: {err}"),
                 },
-                Ok(Ok(None)) => "保存已取消".into(),
-                Ok(Err(err)) => format!("保存失败: {err}"),
-                Err(_) => "保存对话框异常".into(),
+                Ok(Ok(None)) => "Save cancelled".into(),
+                Ok(Err(err)) => format!("Save failed: {err}"),
+                Err(_) => "Save dialog error".into(),
             };
             let _ = weak.update(cx, |app, cx| {
                 app.status_msg = status_msg;
@@ -761,12 +857,14 @@ impl ChuanrApp {
         self.quick_sends
             .push(Self::new_quick_item(window, cx, "New", false, ""));
         cx.notify();
+        self.request_settings_save(cx);
     }
 
     fn remove_quick_send(&mut self, index: usize, cx: &mut Context<Self>) {
         if index < self.quick_sends.len() {
             self.quick_sends.remove(index);
             cx.notify();
+            self.request_settings_save(cx);
         }
     }
 
@@ -923,6 +1021,7 @@ impl ChuanrApp {
                 }
             }
         }
+        self.request_settings_save(cx);
     }
 
     fn render_param_dropdown(
@@ -1597,6 +1696,7 @@ impl ChuanrApp {
                                     this.update(cx, |app, cx| {
                                         app.quick_panel_open = !app.quick_panel_open;
                                         cx.notify();
+                                        app.request_settings_save(cx);
                                     });
                                 }
                             }),
@@ -1741,6 +1841,7 @@ impl ChuanrApp {
                                     this.update(cx, |app, cx| {
                                         app.display_mode = DisplayMode::Text;
                                         cx.notify();
+                                        app.request_settings_save(cx);
                                     });
                                 }
                             }))
@@ -1760,6 +1861,7 @@ impl ChuanrApp {
                                             }
                                             app.display_mode = DisplayMode::Hex;
                                             cx.notify();
+                                            app.request_settings_save(cx);
                                         }
                                     });
                                 }
@@ -1776,6 +1878,7 @@ impl ChuanrApp {
                             this.update(cx, |app, cx| {
                                 app.show_ts = !app.show_ts;
                                 cx.notify();
+                                app.request_settings_save(cx);
                             });
                         }
                     }))
@@ -1785,6 +1888,7 @@ impl ChuanrApp {
                             this.update(cx, |app, cx| {
                                 app.auto_scroll = !app.auto_scroll;
                                 cx.notify();
+                                app.request_settings_save(cx);
                             });
                         }
                     }))
@@ -1794,6 +1898,7 @@ impl ChuanrApp {
                             this.update(cx, |app, cx| {
                                 app.show_tx = !app.show_tx;
                                 cx.notify();
+                                app.request_settings_save(cx);
                             });
                         }
                     }))
@@ -1818,6 +1923,7 @@ impl ChuanrApp {
                                 app.log_font_size =
                                     app.log_font_size.saturating_sub(1).max(LOG_FONT_MIN);
                                 cx.notify();
+                                app.request_settings_save(cx);
                             });
                         }
                     }))
@@ -1827,6 +1933,7 @@ impl ChuanrApp {
                             this.update(cx, |app, cx| {
                                 app.log_font_size = (app.log_font_size + 1).min(LOG_FONT_MAX);
                                 cx.notify();
+                                app.request_settings_save(cx);
                             });
                         }
                     }))
@@ -1944,6 +2051,7 @@ impl ChuanrApp {
                         app.encoding = app.encoding.toggle();
                         app.status_msg = format!("Text encoding: {}", app.encoding.label());
                         cx.notify();
+                        app.request_settings_save(cx);
                     });
                 }
             })
@@ -2083,6 +2191,7 @@ impl ChuanrApp {
                                         if let Some(r) = app.hl_rules.get_mut(idx) {
                                             r.enabled = !r.enabled;
                                             cx.notify();
+                                            app.request_settings_save(cx);
                                         }
                                     });
                                 }
@@ -2103,6 +2212,7 @@ impl ChuanrApp {
                                 if idx < app.hl_rules.len() {
                                     app.hl_rules.remove(idx);
                                     cx.notify();
+                                    app.request_settings_save(cx);
                                 }
                             });
                         }
@@ -2140,6 +2250,7 @@ impl ChuanrApp {
                                     this.update(cx, |app, cx| {
                                         app.hl_case_sensitive = !app.hl_case_sensitive;
                                         cx.notify();
+                                        app.request_settings_save(cx);
                                     });
                                 }
                             }),
@@ -2346,6 +2457,7 @@ impl ChuanrApp {
                                                                 {
                                                                     q.hex = !q.hex;
                                                                     cx.notify();
+                                                                    app.request_settings_save(cx);
                                                                 }
                                                             });
                                                         }
@@ -2363,6 +2475,7 @@ impl ChuanrApp {
                                                                     {
                                                                         q.editing = false;
                                                                         cx.notify();
+                                                                        app.request_settings_save(cx);
                                                                     }
                                                                 });
                                                             }
@@ -2422,6 +2535,7 @@ impl ChuanrApp {
                                             this.update(cx, |app, cx| {
                                                 app.send_hex = !app.send_hex;
                                                 cx.notify();
+                                                app.request_settings_save(cx);
                                             });
                                         }
                                     }))
