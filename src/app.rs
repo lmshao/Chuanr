@@ -929,6 +929,21 @@ impl ChuanrApp {
         self.open_dropdown = None;
     }
 
+    fn close_dropdown_on_mouse_down(this: Entity<Self>) -> impl Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static {
+        move |_, _, cx| {
+            this.update(cx, |app, cx| {
+                if app.open_dropdown.is_some() {
+                    app.close_dropdown();
+                    cx.notify();
+                }
+            });
+        }
+    }
+
+    fn stop_dropdown_dismiss_propagation() -> impl Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static {
+        |_, _, cx| cx.stop_propagation()
+    }
+
     fn toggle_dropdown(&mut self, which: OpenDropdown, cx: &mut Context<Self>) {
         if self.open_dropdown == Some(which) {
             self.open_dropdown = None;
@@ -993,6 +1008,11 @@ impl ChuanrApp {
                     v_flex()
                         .id(SharedString::from(format!("dropdown-popup-{field:?}")))
                         .occlude()
+                        .on_mouse_down_out(Self::close_dropdown_on_mouse_down(this.clone()))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            Self::stop_dropdown_dismiss_propagation(),
+                        )
                         .w(menu_w)
                         .max_h(px(220.))
                         .overflow_scroll()
@@ -1142,6 +1162,10 @@ impl ChuanrApp {
                             .child(
                                 h_flex()
                                     .id(id)
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        Self::stop_dropdown_dismiss_propagation(),
+                                    )
                                     .items_center()
                                     .justify_between()
                                     .gap_1()
@@ -1278,6 +1302,10 @@ impl ChuanrApp {
                             .child(
                                 h_flex()
                                     .id("dd-baud")
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        Self::stop_dropdown_dismiss_propagation(),
+                                    )
                                     .items_center()
                                     .w(trigger_w)
                                     .h(px(24.))
@@ -1477,15 +1505,6 @@ impl Render for ChuanrApp {
             .size_full()
             .bg(rgb(C_CANVAS))
             .text_color(cx.theme().foreground)
-            .on_mouse_down_out({
-                let this = this.clone();
-                move |_, _, cx| {
-                    this.update(cx, |app, cx| {
-                        app.close_dropdown();
-                        cx.notify();
-                    });
-                }
-            })
             .child(self.render_top_bar(
                 this.clone(),
                 port_options,
@@ -1501,13 +1520,14 @@ impl Render for ChuanrApp {
                     .p(px(10.))
                     .pb(px(8.))
                     .overflow_hidden()
+                    .on_mouse_down(MouseButton::Left, Self::close_dropdown_on_mouse_down(this.clone()))
                     .child(self.render_log_panel(this.clone(), window, cx))
                     .when(self.quick_panel_open, |row| {
                         row.child(self.render_quick_panel(this.clone(), connected, window, cx))
                     }),
             )
             .child(self.render_send_composer(this.clone(), connected, cx))
-            .child(self.render_status_bar(status_msg, port_summary))
+            .child(self.render_status_bar(this.clone(), status_msg, port_summary))
             .when(self.show_about, |root| root.child(self.render_about_modal(this.clone(), cx)))
     }
 }
@@ -1532,6 +1552,7 @@ impl ChuanrApp {
             .bg(rgb(C_CANVAS))
             .border_b_1()
             .border_color(rgb(C_HAIR))
+            .on_mouse_down(MouseButton::Left, Self::close_dropdown_on_mouse_down(this.clone()))
             .child(
                 h_flex()
                     .items_center()
@@ -2593,6 +2614,7 @@ impl ChuanrApp {
             .flex_none()
             .px(px(10.))
             .pb(px(6.))
+            .on_mouse_down(MouseButton::Left, Self::close_dropdown_on_mouse_down(this.clone()))
             .child(
                 v_flex()
                     .w_full()
@@ -2875,6 +2897,7 @@ impl ChuanrApp {
 
     fn render_status_bar(
         &self,
+        this: Entity<Self>,
         status_msg: String,
         port_summary: String,
     ) -> impl IntoElement {
@@ -2886,6 +2909,7 @@ impl ChuanrApp {
             .items_center()
             .justify_between()
             .px_3()
+            .on_mouse_down(MouseButton::Left, Self::close_dropdown_on_mouse_down(this))
             .bg(rgb(C_CANVAS))
             .border_t_1()
             .border_color(rgb(C_HAIR))
