@@ -9,6 +9,17 @@ use crate::util::{EolMode, HlColor, HlRule, TextEncoding};
 
 pub const FILE_NAME: &str = "chuanr.toml";
 
+const MAX_QUICK_SEND_ITEMS: usize = 64;
+const MAX_HIGHLIGHT_ITEMS: usize = 128;
+const MAX_QUICK_NAME_LEN: usize = 64;
+const MAX_QUICK_PAYLOAD_LEN: usize = 8192;
+const MAX_HIGHLIGHT_WORD_LEN: usize = 256;
+const MAX_PORT_NAME_LEN: usize = 64;
+const MIN_BAUD: u32 = 300;
+const MAX_BAUD: u32 = 4_000_000;
+const MIN_LOOP_MS: u64 = 50;
+const MAX_LOOP_MS: u64 = 3_600_000;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChuanrSettings {
     #[serde(default)]
@@ -19,9 +30,11 @@ pub struct ChuanrSettings {
     pub quick_send: Vec<QuickSendSection>,
     #[serde(default)]
     pub highlight: Vec<HighlightSection>,
+    #[serde(default)]
+    pub log: LogSection,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SerialSection {
     #[serde(default)]
     pub port: String,
@@ -37,7 +50,7 @@ pub struct SerialSection {
     pub flow_control: FlowToml,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UiSection {
     #[serde(default)]
     pub encoding: EncodingToml,
@@ -65,6 +78,20 @@ pub struct UiSection {
     pub highlight_case_sensitive: bool,
 }
 
+/// In-memory receive log buffer limits (loaded at startup; edit `chuanr.toml` and restart).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LogSection {
+    /// Max stored log entries (oldest dropped). Default: 24 h @ 10 lines/s.
+    #[serde(default = "default_log_max_lines")]
+    pub max_lines: usize,
+    /// Approximate heap budget for stored entries (mebibytes).
+    #[serde(default = "default_log_max_memory_mb")]
+    pub max_memory_mb: usize,
+    /// Lines painted in the scroll view (full buffer kept for Save / Auto Log).
+    #[serde(default = "default_log_max_render_lines")]
+    pub max_render_lines: usize,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct QuickSendSection {
     pub name: String,
@@ -82,7 +109,7 @@ pub struct HighlightSection {
     pub enabled: bool,
 }
 
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ParityToml {
     #[default]
@@ -91,7 +118,7 @@ pub enum ParityToml {
     Odd,
 }
 
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum FlowToml {
     #[default]
@@ -100,7 +127,7 @@ pub enum FlowToml {
     Hardware,
 }
 
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum EncodingToml {
     #[default]
@@ -108,7 +135,7 @@ pub enum EncodingToml {
     Gbk,
 }
 
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum DisplayToml {
     #[default]
@@ -116,7 +143,7 @@ pub enum DisplayToml {
     Hex,
 }
 
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum EolToml {
     #[default]
@@ -161,6 +188,18 @@ fn default_loop_ms() -> u64 {
     1000
 }
 
+fn default_log_max_lines() -> usize {
+    crate::util::MAX_LOG_LINES
+}
+
+fn default_log_max_memory_mb() -> usize {
+    crate::util::MAX_LOG_MEMORY_MB
+}
+
+fn default_log_max_render_lines() -> usize {
+    crate::util::MAX_LOG_RENDER_LINES
+}
+
 impl Default for ChuanrSettings {
     fn default() -> Self {
         Self {
@@ -200,7 +239,141 @@ impl Default for ChuanrSettings {
                     enabled: true,
                 },
             ],
+            log: LogSection::default(),
         }
+    }
+}
+
+impl Default for LogSection {
+    fn default() -> Self {
+        Self {
+            max_lines: default_log_max_lines(),
+            max_memory_mb: default_log_max_memory_mb(),
+            max_render_lines: default_log_max_render_lines(),
+        }
+    }
+}
+
+impl LogSection {
+    /// Sanitize user/TOML values before applying at runtime.
+    pub fn clamped(self) -> Self {
+        let max_lines = self.max_lines.clamp(1, 10_000_000);
+        let max_memory_mb = self.max_memory_mb.clamp(1, 16_384);
+        let max_render_lines = self
+            .max_render_lines
+            .clamp(100, 100_000)
+            .min(max_lines);
+        Self {
+            max_lines,
+            max_memory_mb,
+            max_render_lines,
+        }
+    }
+
+    pub fn normalized(self) -> (Self, bool) {
+        let original = self.clone();
+        let fixed = self.clamped();
+        let changed = fixed != original;
+        (fixed, changed)
+    }
+
+    pub fn max_memory_bytes(&self) -> usize {
+        self.max_memory_mb.saturating_mul(1024 * 1024)
+    }
+}
+
+impl SerialSection {
+    pub fn normalized(mut self) -> (Self, bool) {
+        let mut changed = false;
+        let baud = self.baud.clamp(MIN_BAUD, MAX_BAUD);
+        if self.baud != baud {
+            self.baud = baud;
+            changed = true;
+        }
+        if !matches!(self.data_bits, 5 | 6 | 7 | 8) {
+            self.data_bits = default_data_bits();
+            changed = true;
+        }
+        if self.stop_bits != 1 && self.stop_bits != 2 {
+            self.stop_bits = default_stop_bits();
+            changed = true;
+        }
+        let port = sanitize_port_name(&self.port);
+        if port != self.port {
+            self.port = port;
+            changed = true;
+        }
+        (self, changed)
+    }
+}
+
+impl UiSection {
+    pub fn normalized(mut self) -> (Self, bool) {
+        let mut changed = false;
+        let font = self
+            .log_font_size
+            .clamp(crate::util::LOG_FONT_MIN, crate::util::LOG_FONT_MAX);
+        if self.log_font_size != font {
+            self.log_font_size = font;
+            changed = true;
+        }
+        let loop_ms = self.loop_interval_ms.clamp(MIN_LOOP_MS, MAX_LOOP_MS);
+        if self.loop_interval_ms != loop_ms {
+            self.loop_interval_ms = loop_ms;
+            changed = true;
+        }
+        (self, changed)
+    }
+}
+
+impl ChuanrSettings {
+    /// Clamp risky values so bad `chuanr.toml` edits cannot crash or exhaust memory.
+    pub fn normalized(mut self) -> (Self, bool) {
+        let mut changed = false;
+        let (serial, c) = self.serial.normalized();
+        self.serial = serial;
+        changed |= c;
+        let (ui, c) = self.ui.normalized();
+        self.ui = ui;
+        changed |= c;
+        let (log, c) = self.log.normalized();
+        self.log = log;
+        changed |= c;
+
+        if self.quick_send.len() > MAX_QUICK_SEND_ITEMS {
+            self.quick_send.truncate(MAX_QUICK_SEND_ITEMS);
+            changed = true;
+        }
+        for item in &mut self.quick_send {
+            truncate_if_longer(&mut item.name, MAX_QUICK_NAME_LEN, &mut changed);
+            truncate_if_longer(&mut item.payload, MAX_QUICK_PAYLOAD_LEN, &mut changed);
+        }
+
+        if self.highlight.len() > MAX_HIGHLIGHT_ITEMS {
+            self.highlight.truncate(MAX_HIGHLIGHT_ITEMS);
+            changed = true;
+        }
+        for rule in &mut self.highlight {
+            truncate_if_longer(&mut rule.word, MAX_HIGHLIGHT_WORD_LEN, &mut changed);
+        }
+
+        (self, changed)
+    }
+}
+
+fn sanitize_port_name(port: &str) -> String {
+    let trimmed: String = port
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(MAX_PORT_NAME_LEN)
+        .collect();
+    trimmed
+}
+
+fn truncate_if_longer(field: &mut String, max_len: usize, changed: &mut bool) {
+    if field.len() > max_len {
+        field.truncate(max_len);
+        *changed = true;
     }
 }
 
@@ -253,24 +426,68 @@ pub enum SettingsLoad {
     },
 }
 
+fn finalize_loaded(settings: ChuanrSettings, disk_notice: Option<String>) -> SettingsLoad {
+    let (settings, corrected) = settings.normalized();
+    if corrected {
+        let notice = match save(&settings) {
+            Ok(()) => format!(
+                "{FILE_NAME}: out-of-range values were reset to safe defaults"
+            ),
+            Err(e) => format!(
+                "{FILE_NAME}: values reset in memory only (could not save: {e})"
+            ),
+        };
+        return SettingsLoad::Recovered {
+            settings,
+            notice: merge_notices(disk_notice, notice),
+        };
+    }
+    if let Some(notice) = disk_notice {
+        SettingsLoad::Recovered { settings, notice }
+    } else {
+        SettingsLoad::Loaded(settings)
+    }
+}
+
+fn merge_notices(a: Option<String>, b: String) -> String {
+    match a {
+        Some(prev) => format!("{prev}; {b}"),
+        None => b,
+    }
+}
+
 pub fn load() -> SettingsLoad {
     let Some(path) = config_path() else {
         return SettingsLoad::Missing;
     };
+    if !path.is_file() {
+        let defaults = ChuanrSettings::default().normalized().0;
+        let notice = match save(&defaults) {
+            Ok(()) => format!("Created {FILE_NAME} with default settings"),
+            Err(e) => format!(
+                "Using default settings ({FILE_NAME} missing; could not create file: {e})"
+            ),
+        };
+        return finalize_loaded(defaults, Some(notice));
+    }
     let Ok(text) = std::fs::read_to_string(&path) else {
-        return SettingsLoad::Missing;
+        let defaults = ChuanrSettings::default().normalized().0;
+        return finalize_loaded(
+            defaults,
+            Some(format!("Could not read {FILE_NAME}; using defaults")),
+        );
     };
     match toml::from_str::<ChuanrSettings>(&text) {
-        Ok(s) => SettingsLoad::Loaded(s),
+        Ok(s) => finalize_loaded(s, None),
         Err(err) => {
             let _ = std::fs::remove_file(&path);
-            let defaults = ChuanrSettings::default();
+            let defaults = ChuanrSettings::default().normalized().0;
             let notice = match save(&defaults) {
                 Ok(()) => format!(
-                    "{FILE_NAME} was invalid; deleted and replaced with defaults ({err})"
+                    "{FILE_NAME} was invalid; replaced with defaults ({err})"
                 ),
                 Err(write_err) => format!(
-                    "{FILE_NAME} was invalid and removed, but writing defaults failed: {write_err} (using built-in defaults; {err})"
+                    "{FILE_NAME} was invalid; defaults in memory only (save failed: {write_err}; parse: {err})"
                 ),
             };
             SettingsLoad::Recovered {
@@ -283,7 +500,8 @@ pub fn load() -> SettingsLoad {
 
 pub fn save(settings: &ChuanrSettings) -> Result<(), String> {
     let path = config_path().ok_or("cannot resolve executable directory")?;
-    let text = toml::to_string_pretty(settings).map_err(|e| e.to_string())?;
+    let (settings, _) = settings.clone().normalized();
+    let text = toml::to_string_pretty(&settings).map_err(|e| e.to_string())?;
     std::fs::write(path, text).map_err(|e| e.to_string())
 }
 

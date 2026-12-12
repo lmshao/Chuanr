@@ -6,7 +6,12 @@ use encoding_rs::{Encoding, GBK, UTF_8};
 pub const LOG_FONT_DEFAULT: u32 = 13;
 pub const LOG_FONT_MIN: u32 = 10;
 pub const LOG_FONT_MAX: u32 = 20;
-pub const MAX_LOG_LINES: usize = 5000;
+/// Default `[log].max_lines` in `chuanr.toml` (24 h @ 10 lines/s).
+pub const MAX_LOG_LINES: usize = 864_000;
+/// Default approximate heap budget for stored log entries (mebibytes); see `[log]` in `chuanr.toml`.
+pub const MAX_LOG_MEMORY_MB: usize = 500;
+/// Default `[log].max_render_lines` in `chuanr.toml`.
+pub const MAX_LOG_RENDER_LINES: usize = 10_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EolMode {

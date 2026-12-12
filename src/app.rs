@@ -19,7 +19,8 @@ use crate::serial::config::{
     DataBits, FlowControl, Parity, StopBits, SerialConfig, COMMON_BAUD_RATES,
 };
 use crate::settings::{
-    ChuanrSettings, DisplayToml, HighlightSection, QuickSendSection, SerialSection, SettingsLoad,
+    ChuanrSettings, DisplayToml, HighlightSection, LogSection, QuickSendSection, SerialSection,
+    SettingsLoad,
     UiSection,
 };
 use crate::settings::{self, EncodingToml, EolToml};
@@ -27,7 +28,7 @@ use crate::serial::worker::{SerialWorker, WorkerEvent};
 use crate::util::{
     bytes_to_hex, bytes_to_text, flush_rx_pending, highlight_segments, now_stamp, parse_hex_payload,
     take_complete_lines, text_to_bytes, EolMode, HlColor, HlRule, TextEncoding,
-    LOG_FONT_MAX, LOG_FONT_MIN, MAX_LOG_LINES,
+    LOG_FONT_MAX, LOG_FONT_MIN,
 };
 
 const C_ACCENT: u32 = 0x0f6cbd;
@@ -128,6 +129,17 @@ struct LogEntry {
     kind: LogKind,
 }
 
+/// Estimated heap for one stored log row (capacity-based; used for memory cap).
+fn log_entry_bytes(entry: &LogEntry) -> usize {
+    const OVERHEAD: usize = 64;
+    OVERHEAD
+        + entry.time.capacity()
+        + match &entry.kind {
+            LogKind::Info(s) => s.capacity(),
+            LogKind::Rx(v) | LogKind::Tx(v) => v.capacity(),
+        }
+}
+
 struct QuickSendItem {
     name_input: Entity<InputState>,
     hex: bool,
@@ -147,6 +159,10 @@ pub struct ChuanrApp {
     show_tx: bool,
     log_font_size: u32,
     log_lines: Vec<LogEntry>,
+    /// Running estimate of `log_lines` heap (see `log_entry_bytes`).
+    log_lines_bytes: usize,
+    /// Buffer limits from `chuanr.toml` `[log]` (applied at startup).
+    log_limits: LogSection,
     rx_pending: Vec<u8>,
     log_scroll: ScrollHandle,
     log_scrollbar_state: ScrollbarState,
@@ -245,6 +261,8 @@ impl ChuanrApp {
                 .log_font_size
                 .clamp(LOG_FONT_MIN, LOG_FONT_MAX),
             log_lines: Vec::new(),
+            log_lines_bytes: 0,
+            log_limits: file_settings.log,
             rx_pending: Vec::new(),
             log_scroll: ScrollHandle::new(),
             log_scrollbar_state: ScrollbarState::default(),
@@ -388,6 +406,7 @@ impl ChuanrApp {
                 .iter()
                 .map(HighlightSection::from_rule)
                 .collect(),
+            log: self.log_limits.clone(),
         }
     }
 
@@ -571,12 +590,8 @@ impl ChuanrApp {
                     time: now_stamp(),
                     kind: LogKind::Rx(line),
                 };
-                self.maybe_auto_log_entry(&entry);
-                self.log_lines.push(entry);
+                self.append_log_entry(entry);
             }
-        }
-        while self.log_lines.len() > MAX_LOG_LINES {
-            self.log_lines.remove(0);
         }
     }
 
@@ -585,10 +600,47 @@ impl ChuanrApp {
             time: now_stamp(),
             kind: LogKind::Info(note.to_string()),
         };
+        self.append_log_entry(entry);
+    }
+
+    fn append_log_entry(&mut self, entry: LogEntry) {
+        self.log_lines_bytes += log_entry_bytes(&entry);
         self.maybe_auto_log_entry(&entry);
         self.log_lines.push(entry);
-        while self.log_lines.len() > MAX_LOG_LINES {
-            self.log_lines.remove(0);
+        self.trim_log_lines();
+    }
+
+    /// Drop oldest entries when over line count or memory budget.
+    fn trim_log_lines(&mut self) {
+        let max_lines = self.log_limits.max_lines;
+        let max_memory = self.log_limits.max_memory_bytes();
+        let len = self.log_lines.len();
+        if len > max_lines {
+            let drop_n = len - max_lines;
+            self.log_lines_bytes = self
+                .log_lines_bytes
+                .saturating_sub(
+                    self.log_lines[..drop_n]
+                        .iter()
+                        .map(log_entry_bytes)
+                        .sum::<usize>(),
+                );
+            self.log_lines.drain(0..drop_n);
+        }
+
+        if self.log_lines_bytes <= max_memory {
+            return;
+        }
+
+        let mut drop_n = 0usize;
+        let mut mem = self.log_lines_bytes;
+        while drop_n < self.log_lines.len() && mem > max_memory {
+            mem = mem.saturating_sub(log_entry_bytes(&self.log_lines[drop_n]));
+            drop_n += 1;
+        }
+        if drop_n > 0 {
+            self.log_lines.drain(0..drop_n);
+            self.log_lines_bytes = mem;
         }
     }
 
@@ -600,12 +652,10 @@ impl ChuanrApp {
             time: now_stamp(),
             kind: LogKind::Tx(bytes.to_vec()),
         };
-        self.maybe_auto_log_entry(&entry);
         if self.show_tx {
-            self.log_lines.push(entry);
-            while self.log_lines.len() > MAX_LOG_LINES {
-                self.log_lines.remove(0);
-            }
+            self.append_log_entry(entry);
+        } else {
+            self.maybe_auto_log_entry(&entry);
         }
     }
 
@@ -822,6 +872,7 @@ impl ChuanrApp {
 
     fn clear_log(&mut self, cx: &mut Context<Self>) {
         self.log_lines.clear();
+        self.log_lines_bytes = 0;
         self.rx_pending.clear();
         cx.notify();
     }
@@ -1755,8 +1806,11 @@ impl ChuanrApp {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let log_font_size = self.log_font_size;
-        let start = self.log_lines.len().saturating_sub(MAX_LOG_LINES);
-        let lines: Vec<&LogEntry> = self.log_lines[start..].iter().collect();
+        let render_start = self
+            .log_lines
+            .len()
+            .saturating_sub(self.log_limits.max_render_lines);
+        let lines: Vec<&LogEntry> = self.log_lines[render_start..].iter().collect();
         v_flex()
             .id("log-panel")
             .flex_1()
@@ -1890,8 +1944,7 @@ impl ChuanrApp {
                                                     time: now_stamp(),
                                                     kind: LogKind::Rx(bytes),
                                                 };
-                                                app.maybe_auto_log_entry(&entry);
-                                                app.log_lines.push(entry);
+                                                app.append_log_entry(entry);
                                             }
                                             app.display_mode = DisplayMode::Hex;
                                             cx.notify();

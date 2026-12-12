@@ -21,7 +21,16 @@ Native Windows serial utility built with **GPUI** + **gpui-component** and the R
 
 ## Configuration
 
-Settings are stored in **`chuanr.toml`** next to `chuanr.exe` (for `cargo run`, that is `target/debug/` or `target/release/`). The file holds serial defaults, Quick Send presets, highlight rules, and UI preferences. It is created/updated when you change settings and on exit.
+Settings are stored in **`chuanr.toml`** next to `chuanr.exe` (for `cargo run`, that is `target/debug/` or `target/release/`). If the file is missing, Chuanr **creates it** with defaults on first start. Invalid TOML is replaced; **out-of-range values are clamped or reset** and written back so a hand-edited file cannot crash the app. UI changes are saved on exit; `[log]` limits apply after **restart**.
+
+Log buffer (`[log]` section) defaults: `max_lines = 864000` (24 h @ 10 lines/s), `max_memory_mb = 500`, `max_render_lines = 10000` (UI paint window).
+
+```toml
+[log]
+max_lines = 864000
+max_memory_mb = 500
+max_render_lines = 10000
+```
 
 ## Run
 
