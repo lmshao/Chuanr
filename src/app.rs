@@ -47,6 +47,7 @@ const CONN_BTN_WIDTH_PX: f32 = 124.;
 /// Send composer (scheme B): compact single-line input and primary Send control.
 const SEND_BTN_W_PX: f32 = 72.;
 const SEND_BTN_H_PX: f32 = 32.;
+const GITHUB_REPO_URL: &str = "https://github.com/lmshao/Chuanr";
 /// Serial log text only (matches common Windows Terminal Consolas profile).
 const LOG_FONT_FAMILY: &str = "Consolas";
 
@@ -2869,6 +2870,25 @@ impl ChuanrApp {
                                                 .text_xs()
                                                 .text_color(rgb(C_ACCENT))
                                                 .child("lmshao@163.com"),
+                                        ),
+                                )
+                                .child(
+                                    h_flex()
+                                        .justify_between()
+                                        .child(
+                                            div().text_xs().text_color(rgb(C_SEC)).child("GitHub"),
+                                        )
+                                        .child(
+                                            div()
+                                                .id("about-github-link")
+                                                .text_xs()
+                                                .text_color(rgb(C_ACCENT))
+                                                .cursor_pointer()
+                                                .hover(|s| s.text_color(rgb(0x115ea3)))
+                                                .child("github.com/lmshao/Chuanr")
+                                                .on_click(|_, _, cx| {
+                                                    cx.open_url(GITHUB_REPO_URL);
+                                                }),
                                         ),
                                 ),
                         )

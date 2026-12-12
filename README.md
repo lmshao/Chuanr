@@ -1,59 +1,81 @@
-# Chuanr
-A Serial Port Utility
-=======
-# Chuanr — Windows Serial Port Tool
+<p align="center">
+  <img src="assets/logo.png" alt="Chuanr" width="96" height="96">
+</p>
 
-Native Windows serial utility built with **GPUI** + **gpui-component** and the Rust [`serialport`](https://crates.io/crates/serialport) crate. UI follows the Fluent 2–style layout in `DESIGN.md` and `ux-preview.html`.
+<p align="center">
+  <strong>Chuanr | 串儿</strong>
+</p>
+
+<p align="center">
+  A lightweight serial port utility for Windows<br/>
+  <sub>Open a COM port, watch the stream, and send commands — everything stays on your machine</sub>
+</p>
+<p align="center">
+  <img src="assets/main.png" alt="Chuanr main window" width="720">
+</p>
+
+
+<p align="center">
+  <a href="https://github.com/lmshao/Chuanr">GitHub</a>
+</p>
 
 ## Features
 
-- **Top toolbar:** port, refresh, editable baud presets, data / parity / stop / flow, connect with status dot, collapsible Quick Send, About (ⓘ)
-- **Log panel:** Text / HEX, **UTF-8 / GBK**, timestamp, auto-scroll, show TX, keyword highlights (rules, `Aa` case match, colors), font +/−, clear, save, optional **Auto Log** to `./logs/`
-- **Quick Send:** view-first rows (Send / edit / remove), expand to edit name and payload, per-item HEX
-- **Send composer:** HEX send, EOL, loop interval, multi-line input, Send (`Ctrl+Enter`)
-- **Status bar:** connection dot, port summary, status message
-- Background serial I/O thread with event polling
+- **Connection bar** — port list with refresh, editable baud rate, data / parity / stop / flow, connect with status dot, Quick Send panel, About
+- **Serial log** — Text or HEX view, UTF-8 or GBK, timestamps, auto-scroll, show TX, keyword highlights, font size, clear, save, optional **Auto Log** to `./logs/`
+- **Quick Send** — saved payloads with one-click send and in-panel edit
+- **Send composer** — HEX mode, EOL presets, timed loop, multi-line input, **Ctrl+Enter** to send
+- **Buffered logging** — large in-memory capture with a capped on-screen render window; limits configurable in `chuanr.toml`
+- **Native UI** — Rust + [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui) / [gpui-component](https://github.com/longbridge/gpui-component); serial I/O on a background thread
+
+## Download
+
+Get pre-built builds from **[Releases](https://github.com/lmshao/Chuanr/releases)**:
+
+| Channel | |
+|---|---|
+| **Portable** (recommended) | `Chuanr-*-x64.zip` — unzip and run `chuanr.exe` |
+
+> Builds are not code-signed, so the first run may trigger SmartScreen (“More info” → “Run anyway”).
+
+Prefer to compile yourself? See [Build from source](#build-from-source).
 
 ## Requirements
 
-- Rust toolchain (stable)
-- Windows 10/11 (COM ports)
+Windows 10 or later (x64), a COM port or USB-serial adapter, and [Rust](https://rustup.rs/) (stable) if you build yourself.
 
-## Configuration
+## Build from source
 
-Settings are stored in **`chuanr.toml`** next to `chuanr.exe` (for `cargo run`, that is `target/debug/` or `target/release/`). If the file is missing, Chuanr **creates it** with defaults on first start. Invalid TOML is replaced; **out-of-range values are clamped or reset** and written back so a hand-edited file cannot crash the app. UI changes are saved on exit; `[log]` limits apply after **restart**.
-
-Log buffer (`[log]` section) defaults: `max_lines = 864000` (24 h @ 10 lines/s), `max_memory_mb = 500`, `max_render_lines = 10000` (UI paint window).
-
-```toml
-[log]
-max_lines = 864000
-max_memory_mb = 500
-max_render_lines = 10000
-```
-
-## Run
-
-```bash
+```powershell
 cargo run
-```
-
-Release:
-
-```bash
 cargo run --release
 ```
 
-## Layout
+The executable and its settings file land under `target\debug\` or `target\release\`.
 
-```
-src/
-  main.rs           # GPUI entry, Fluent theme, window size
-  app.rs            # ChuanrApp UI
-  util.rs           # Encoding, EOL, hex, highlights
-  serial/           # SerialWorker + SerialConfig
-DESIGN.md           # Design tokens and IA
-ux-preview.html     # Interactive UX reference
+## Where files live
+
+| What | Where |
+|---|---|
+| Settings (`chuanr.toml`) | Next to `chuanr.exe` (created with defaults on first run) |
+| Auto Log files | `./logs/` relative to the working directory when **Auto Log** is on |
+
+If `chuanr.toml` is missing, corrupt, or out of range, Chuanr recreates or normalizes it so a bad edit cannot crash startup. UI changes are saved when you exit.
+
+Example serial settings (also persisted in `chuanr.toml`):
+
+```toml
+[serial]
+port = "COM3"
+baud = 115200
+data_bits = 8
+parity = "none"
+stop_bits = 1
+flow_control = "none"
 ```
 
-Legacy Tauri/WebView UI remains under `src-tauri/` and `ui/` for reference; the GPUI app is the primary target.
+`parity` is `none`, `even`, or `odd`; `flow_control` is `none`, `software`, or `hardware`. You can also change these from the toolbar without editing the file.
+
+## License
+
+[MIT](LICENSE) © 2026 SHAO Liming
