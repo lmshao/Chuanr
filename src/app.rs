@@ -41,6 +41,35 @@ fn write_log_to_path(path: &Path, contents: &str) -> Result<(), String> {
     std::fs::write(path, contents).map_err(|e| e.to_string())
 }
 
+fn log_port_slug(port_name: &str) -> String {
+    let port = port_name.replace(['\\', '/', ':', '*', '?', '"', '<', '>', '|'], "_");
+    if port.is_empty() {
+        "noport".into()
+    } else {
+        port
+    }
+}
+
+fn log_timestamp_stamp() -> String {
+    chrono::Local::now().format("%Y%m%d_%H%M%S").to_string()
+}
+
+fn auto_log_file_path(port_name: &str) -> PathBuf {
+    PathBuf::from(format!(
+        "./logs/chuanr_{}_{}.log",
+        log_port_slug(port_name),
+        log_timestamp_stamp()
+    ))
+}
+
+fn manual_save_default_filename(port_name: &str) -> String {
+    format!(
+        "chuanr_{}_{}.txt",
+        log_port_slug(port_name),
+        log_timestamp_stamp()
+    )
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DisplayMode {
     Text,
@@ -336,19 +365,11 @@ impl ChuanrApp {
         if !self.auto_log {
             return;
         }
-        let port = self
-            .config
-            .port_name
-            .replace(['\\', '/', ':', '*', '?', '"', '<', '>', '|'], "_");
-        if port.is_empty() {
-            return;
-        }
         if create_dir_all("./logs").is_err() {
             self.status_msg = "Failed to create ./logs".into();
             return;
         }
-        let stamp = chrono::Local::now().format("%Y%m%d_%H%M%S");
-        let path = PathBuf::from(format!("./logs/{port}_{stamp}.log"));
+        let path = auto_log_file_path(&self.config.port_name);
         match OpenOptions::new()
             .create(true)
             .append(true)
@@ -705,8 +726,7 @@ impl ChuanrApp {
 
     fn save_log(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         let contents = self.save_log_text();
-        let stamp = chrono::Local::now().format("%Y%m%d_%H%M%S");
-        let default_name = format!("chuanr_log_{stamp}.txt");
+        let default_name = manual_save_default_filename(&self.config.port_name);
         let start_dir = Path::new("logs");
         let start_dir = if start_dir.is_dir() {
             start_dir
