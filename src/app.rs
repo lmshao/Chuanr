@@ -1134,6 +1134,8 @@ impl ChuanrApp {
         let min_chars = match field {
             OpenDropdown::Port => 8,
             OpenDropdown::Baud => 7,
+            // "None" needs a little extra room at text_xs (4 glyphs was clipping).
+            OpenDropdown::Parity | OpenDropdown::Eol => 5,
             _ => 4,
         };
         let trigger_w = Self::dropdown_width_for(&options, min_chars);
