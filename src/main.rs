@@ -12,7 +12,7 @@ use gpui::{
 use gpui_component::{Root, Theme, ThemeMode};
 use gpui_component_assets::Assets;
 
-use app::ChuanrApp;
+use app::{APP_WINDOW_TITLE, ChuanrApp};
 
 fn apply_chuanr_theme(cx: &mut App) {
     use gpui::rgb;
@@ -49,7 +49,7 @@ fn main() {
                             size: size(px(1180.), px(740.)),
                         })),
                         titlebar: Some(TitlebarOptions {
-                            title: Some("Chuanr — Serial Port Tool".into()),
+                            title: Some(APP_WINDOW_TITLE.into()),
                             ..Default::default()
                         }),
                         // Used by some desktop environments to group windows;

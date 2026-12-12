@@ -7,17 +7,13 @@
 </p>
 
 <p align="center">
-  A lightweight serial port utility for Windows<br/>
+  A lightweight serial port tool for Windows<br/>
   <sub>Open a COM port, watch the stream, and send commands — everything stays on your machine</sub>
 </p>
 <p align="center">
   <img src="assets/main.png" alt="Chuanr main window" width="720">
 </p>
 
-
-<p align="center">
-  <a href="https://github.com/lmshao/Chuanr">GitHub</a>
-</p>
 
 ## Features
 

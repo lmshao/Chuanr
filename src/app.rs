@@ -1,16 +1,17 @@
 use std::fs::{create_dir_all, File, OpenOptions};
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use gpui::{
-    anchored, canvas, deferred, div, point, prelude::FluentBuilder as _, px, rgb, App,
-    AppContext, Bounds, Context, Corner, Entity, Focusable, InteractiveElement,
+    anchored, canvas, deferred, div, img, point, prelude::FluentBuilder as _, px, rgb, App,
+    AppContext, Bounds, Context, Corner, Entity, Focusable, Image, ImageFormat, InteractiveElement,
     IntoElement, MouseButton, ParentElement, Pixels, Render, ScrollHandle, SharedString,
     StatefulInteractiveElement, Styled, Task, Timer, Window,
 };
 use gpui_component::{
-    button::{Button, ButtonVariants},
+    button::{Button, ButtonCustomVariant, ButtonVariants},
     h_flex, input::Input, input::InputEvent, input::InputState, scroll::{Scrollbar, ScrollbarShow, ScrollbarState},
     v_flex, ActiveTheme, Icon, IconName, Sizable, Size,
 };
@@ -47,7 +48,20 @@ const CONN_BTN_WIDTH_PX: f32 = 124.;
 /// Send composer (scheme B): compact single-line input and primary Send control.
 const SEND_BTN_W_PX: f32 = 72.;
 const SEND_BTN_H_PX: f32 = 32.;
+pub const APP_WINDOW_TITLE: &str = "Chuanr — Serial Port Tool";
+pub const APP_SUBTITLE: &str = "Serial Port Tool";
 const GITHUB_REPO_URL: &str = "https://github.com/lmshao/Chuanr";
+
+fn about_logo_image() -> Arc<Image> {
+    static LOGO: OnceLock<Arc<Image>> = OnceLock::new();
+    LOGO.get_or_init(|| {
+        Arc::new(Image::from_bytes(
+            ImageFormat::Png,
+            include_bytes!("../assets/logo.png").to_vec(),
+        ))
+    })
+    .clone()
+}
 /// Serial log text only (matches common Windows Terminal Consolas profile).
 const LOG_FONT_FAMILY: &str = "Consolas";
 
@@ -1529,7 +1543,9 @@ impl Render for ChuanrApp {
             )
             .child(self.render_send_composer(this.clone(), connected, cx))
             .child(self.render_status_bar(this.clone(), status_msg, port_summary))
-            .when(self.show_about, |root| root.child(self.render_about_modal(this.clone(), cx)))
+            .when(self.show_about, |root| {
+                root.child(self.render_about_modal(this.clone(), cx))
+            })
     }
 }
 
@@ -2765,7 +2781,15 @@ impl ChuanrApp {
             )
     }
 
-    fn render_about_modal(&self, this: Entity<Self>, _cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_about_modal(&self, this: Entity<Self>, cx: &mut Context<Self>) -> impl IntoElement {
+        let close_btn_style = ButtonCustomVariant::new(cx)
+            .color(rgb(C_SOFT).into())
+            .foreground(rgb(C_ACCENT).into())
+            .border(rgb(C_HAIR).into())
+            .hover(rgb(0xe8f4fc).into())
+            .active(rgb(0xd6ebfa).into());
+        let logo = about_logo_image();
+
         deferred(
             div()
                 .id("about-backdrop")
@@ -2788,7 +2812,7 @@ impl ChuanrApp {
                 .child(
                     v_flex()
                         .id("about-dialog")
-                        .w(px(320.))
+                        .w(px(336.))
                         .bg(rgb(0xffffff))
                         .border_1()
                         .border_color(rgb(C_HAIR))
@@ -2799,41 +2823,31 @@ impl ChuanrApp {
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(|_, _, cx| cx.stop_propagation())
                         .child(
-                            h_flex()
+                            v_flex()
+                                .w_full()
                                 .items_center()
-                                .justify_between()
+                                .gap_2()
+                                .pb_1()
                                 .child(
-                                    h_flex()
-                                        .items_center()
-                                        .gap_2()
-                                        .child(
-                                            div()
-                                                .w(px(32.))
-                                                .h(px(32.))
-                                                .rounded_md()
-                                                .bg(rgb(C_ACCENT))
-                                                .text_color(rgb(0xffffff))
-                                                .flex()
-                                                .items_center()
-                                                .justify_center()
-                                                .font_weight(gpui::FontWeight::BOLD)
-                                                .child("C"),
-                                        )
-                                        .child(
-                                            v_flex()
-                                                .child(
-                                                    div()
-                                                        .text_sm()
-                                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                        .child("Chuanr"),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .text_xs()
-                                                        .text_color(rgb(C_SEC))
-                                                        .child("Serial Port Utility"),
-                                                ),
-                                        ),
+                                    img(logo)
+                                        .id("about-logo")
+                                        .w(px(72.))
+                                        .h(px(72.))
+                                        .rounded_md()
+                                        .overflow_hidden(),
+                                )
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(rgb(C_PRI))
+                                        .child("Chuanr"),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(rgb(C_SEC))
+                                        .child(APP_SUBTITLE),
                                 ),
                         )
                         .child(
@@ -2894,10 +2908,11 @@ impl ChuanrApp {
                         )
                         .child(
                             h_flex()
+                                .w_full()
                                 .justify_end()
                                 .child(
                                     Button::new("about-close")
-                                        .primary()
+                                        .custom(close_btn_style)
                                         .label("Close")
                                         .on_click({
                                             let this = this.clone();

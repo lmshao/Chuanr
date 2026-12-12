@@ -2,7 +2,7 @@
 name = "chuanr"
 version = "0.1.0"
 edition = "2021"
-description = "Windows serial port utility built with GPUI"
+description = "Windows serial port tool built with GPUI"
 authors = ["SHAOLIMING"]
 license = "MIT"
 build = "build.rs"
