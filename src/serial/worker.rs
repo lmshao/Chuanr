@@ -4,7 +4,7 @@ use std::io::{Read, Write};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use crossbeam_channel::{unbounded, Receiver, Sender, TryRecvError};
+use crossbeam_channel::{unbounded, Receiver, RecvTimeoutError, Sender, TryRecvError};
 
 use crate::serial::config::SerialConfig;
 
@@ -116,54 +116,82 @@ impl Drop for SerialWorker {
     }
 }
 
+/// Handle one worker command. Returns `false` when the worker thread should exit.
+fn apply_cmd(
+    cmd: WorkerCmd,
+    port: &mut Option<Box<dyn serialport::SerialPort>>,
+    event_tx: &Sender<WorkerEvent>,
+) -> bool {
+    match cmd {
+        WorkerCmd::Shutdown => {
+            drop(port.take());
+            let _ = event_tx.send(WorkerEvent::Closed);
+            false
+        }
+        WorkerCmd::Close => {
+            port.take();
+            let _ = event_tx.send(WorkerEvent::Closed);
+            true
+        }
+        WorkerCmd::Open(config) => {
+            port.take();
+            match config.open_port() {
+                Ok(p) => {
+                    *port = Some(p);
+                    let _ = event_tx.send(WorkerEvent::Opened);
+                }
+                Err(err) => {
+                    let _ = event_tx.send(WorkerEvent::Error(format!("Open failed: {err}")));
+                }
+            }
+            true
+        }
+        WorkerCmd::Write(data) => {
+            if let Some(p) = port.as_mut() {
+                match p.write_all(&data).and_then(|_| p.flush()) {
+                    Ok(()) => {
+                        let _ = event_tx.send(WorkerEvent::Written);
+                    }
+                    Err(err) => {
+                        let _ = event_tx.send(WorkerEvent::Error(format!("Write failed: {err}")));
+                    }
+                }
+            } else {
+                let _ = event_tx.send(WorkerEvent::Error("Not connected".into()));
+            }
+            true
+        }
+    }
+}
+
 fn worker_loop(cmd_rx: Receiver<WorkerCmd>, event_tx: Sender<WorkerEvent>) {
     let mut port: Option<Box<dyn serialport::SerialPort>> = None;
     let mut buf = [0u8; 4096];
 
     loop {
-        match cmd_rx.try_recv() {
-            Ok(WorkerCmd::Shutdown) => {
-                drop(port.take());
-                let _ = event_tx.send(WorkerEvent::Closed);
-                break;
-            }
-            Ok(WorkerCmd::Close) => {
-                port = None;
-                let _ = event_tx.send(WorkerEvent::Closed);
-            }
-            Ok(WorkerCmd::Open(config)) => {
-                port = None;
-                match config.open_port() {
-                    Ok(p) => {
-                        port = Some(p);
-                        let _ = event_tx.send(WorkerEvent::Opened);
-                    }
-                    Err(err) => {
-                        let _ = event_tx.send(WorkerEvent::Error(format!("Open failed: {err}")));
-                    }
+        match cmd_rx.recv_timeout(Duration::from_millis(50)) {
+            Ok(cmd) => {
+                if !apply_cmd(cmd, &mut port, &event_tx) {
+                    break;
                 }
             }
-            Ok(WorkerCmd::Write(data)) => {
-                if let Some(p) = port.as_mut() {
-                    match p.write_all(&data).and_then(|_| p.flush()) {
-                        Ok(()) => {
-                            let _ = event_tx.send(WorkerEvent::Written);
-                        }
-                        Err(err) => {
-                            let _ =
-                                event_tx.send(WorkerEvent::Error(format!("Write failed: {err}")));
-                        }
-                    }
-                } else {
-                    let _ = event_tx.send(WorkerEvent::Error("Not connected".into()));
-                }
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => break,
+        }
+
+        while let Ok(cmd) = cmd_rx.try_recv() {
+            if !apply_cmd(cmd, &mut port, &event_tx) {
+                return;
             }
-            Err(TryRecvError::Empty) => {}
-            Err(TryRecvError::Disconnected) => break,
         }
 
         if let Some(p) = port.as_mut() {
-            match p.read(&mut buf) {
+            let available = p.bytes_to_read().unwrap_or(0);
+            if available == 0 {
+                continue;
+            }
+            let to_read = buf.len().min(available as usize);
+            match p.read(&mut buf[..to_read]) {
                 Ok(0) => {}
                 Ok(n) => {
                     let _ = event_tx.send(WorkerEvent::Data(buf[..n].to_vec()));
@@ -171,35 +199,9 @@ fn worker_loop(cmd_rx: Receiver<WorkerCmd>, event_tx: Sender<WorkerEvent>) {
                 Err(err) if err.kind() == std::io::ErrorKind::TimedOut => {}
                 Err(err) => {
                     let _ = event_tx.send(WorkerEvent::Error(format!("Read failed: {err}")));
-                    port = None;
+                    port.take();
                     let _ = event_tx.send(WorkerEvent::Closed);
                 }
-            }
-        } else {
-            match cmd_rx.recv_timeout(Duration::from_millis(50)) {
-                Ok(cmd) => match cmd {
-                    WorkerCmd::Shutdown => {
-                        let _ = event_tx.send(WorkerEvent::Closed);
-                        break;
-                    }
-                    WorkerCmd::Close => {
-                        let _ = event_tx.send(WorkerEvent::Closed);
-                    }
-                    WorkerCmd::Open(config) => match config.open_port() {
-                        Ok(p) => {
-                            port = Some(p);
-                            let _ = event_tx.send(WorkerEvent::Opened);
-                        }
-                        Err(err) => {
-                            let _ =
-                                event_tx.send(WorkerEvent::Error(format!("Open failed: {err}")));
-                        }
-                    },
-                    WorkerCmd::Write(_) => {
-                        let _ = event_tx.send(WorkerEvent::Error("Not connected".into()));
-                    }
-                },
-                Err(_) => {}
             }
         }
     }

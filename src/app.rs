@@ -587,6 +587,9 @@ impl ChuanrApp {
                 WorkerEvent::Written => {}
                 WorkerEvent::Error(message) => {
                     self.connecting = false;
+                    if message == "Not connected" {
+                        self.connected = false;
+                    }
                     self.status_msg = message.clone();
                     self.push_info(&message);
                 }
@@ -2108,6 +2111,7 @@ impl ChuanrApp {
             })
             .when(!active, |el| el.text_color(rgb(C_SEC)))
             .child(label)
+            .on_mouse_down(MouseButton::Left, Self::stop_dropdown_dismiss_propagation())
             .on_click(on_click)
     }
 
@@ -2141,6 +2145,7 @@ impl ChuanrApp {
                     .hover(|s| s.bg(rgb(0xf0f0f0)).text_color(rgb(C_PRI)))
             })
             .child(label.into())
+            .on_mouse_down(MouseButton::Left, Self::stop_dropdown_dismiss_propagation())
             .on_click(on_click)
     }
 
@@ -2206,6 +2211,7 @@ impl ChuanrApp {
             .cursor_pointer()
             .hover(|s| s.bg(rgb(0xf0f0f0)).border_color(rgb(C_CTRL)))
             .child(label)
+            .on_mouse_down(MouseButton::Left, Self::stop_dropdown_dismiss_propagation())
             .on_click(on_click)
     }
 
@@ -2424,7 +2430,7 @@ impl ChuanrApp {
     fn render_quick_panel(
         &self,
         this: Entity<Self>,
-        connected: bool,
+        _connected: bool,
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
@@ -2538,11 +2544,9 @@ impl ChuanrApp {
                                                 .child(self.mini_btn(("q-send", idx), "Send", {
                                                     let this = this.clone();
                                                     move |_, _, cx| {
-                                                        if connected {
-                                                            this.update(cx, |app, cx| {
-                                                                app.send_quick(idx, cx);
-                                                            });
-                                                        }
+                                                        this.update(cx, |app, cx| {
+                                                            app.send_quick(idx, cx);
+                                                        });
                                                     }
                                                 }))
                                                 .child(self.mini_btn(("q-edit", idx), "✎", {
@@ -2769,6 +2773,10 @@ impl ChuanrApp {
                                     .when(connected, |el| {
                                         el.cursor_pointer()
                                             .hover(|s| s.bg(rgb(0x115ea3)))
+                                            .on_mouse_down(
+                                                MouseButton::Left,
+                                                Self::stop_dropdown_dismiss_propagation(),
+                                            )
                                             .on_click({
                                                 let this = this.clone();
                                                 move |_, _, cx| {
@@ -2830,50 +2838,48 @@ impl ChuanrApp {
                             h_flex()
                                 .w_full()
                                 .justify_center()
+                                .items_center()
+                                .gap_3()
                                 .py_1()
                                 .child(
-                                    h_flex()
-                                        .items_center()
-                                        .gap(px(40.))
+                                    img(logo)
+                                        .id("about-logo")
+                                        .flex_none()
+                                        .w(px(56.))
+                                        .h(px(56.))
+                                        .rounded_md()
+                                        .overflow_hidden(),
+                                )
+                                .child(
+                                    v_flex()
+                                        .flex_none()
+                                        .justify_center()
+                                        .gap_1()
                                         .child(
-                                            img(logo)
-                                                .id("about-logo")
-                                                .flex_none()
-                                                .w(px(56.))
-                                                .h(px(56.))
-                                                .rounded_md()
-                                                .overflow_hidden(),
-                                        )
-                                        .child(
-                                            v_flex()
-                                                .flex_none()
-                                                .gap_1()
+                                            h_flex()
+                                                .items_center()
+                                                .gap(px(6.))
                                                 .child(
-                                                    h_flex()
-                                                        .items_center()
-                                                        .gap(px(6.))
-                                                        .child(
-                                                            div()
-                                                                .text_size(px(15.))
-                                                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                                .text_color(rgb(C_PRI))
-                                                                .child("Chuanr"),
-                                                        )
-                                                        .child(
-                                                            div()
-                                                                .text_size(px(15.))
-                                                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                                .text_color(rgb(C_DIS))
-                                                                .child("串儿"),
-                                                        ),
+                                                    div()
+                                                        .text_size(px(15.))
+                                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                        .text_color(rgb(C_PRI))
+                                                        .child("Chuanr"),
                                                 )
                                                 .child(
                                                     div()
-                                                        .text_xs()
-                                                        .text_color(rgb(C_SEC))
-                                                        .whitespace_nowrap()
-                                                        .child(APP_SUBTITLE),
+                                                        .text_size(px(15.))
+                                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                        .text_color(rgb(C_DIS))
+                                                        .child("串儿"),
                                                 ),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(rgb(C_SEC))
+                                                .whitespace_nowrap()
+                                                .child(APP_SUBTITLE),
                                         ),
                                 ),
                         )

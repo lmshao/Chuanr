@@ -401,7 +401,7 @@ impl Default for UiSection {
             log_font_size: default_log_font(),
             quick_panel_open: true,
             send_hex: false,
-            eol: EolToml::None,
+            eol: EolToml::Crlf,
             loop_interval_ms: default_loop_ms(),
             auto_log: false,
             highlight_case_sensitive: false,

@@ -27,13 +27,16 @@ impl Default for SerialConfig {
 
 impl SerialConfig {
     pub fn open_port(&self) -> serialport::Result<Box<dyn SerialPort>> {
-        serialport::new(&self.port_name, self.baud_rate)
+        let mut port = serialport::new(&self.port_name, self.baud_rate)
             .data_bits(self.data_bits.into())
             .parity(self.parity.into())
             .stop_bits(self.stop_bits.into())
             .flow_control(self.flow_control.into())
             .timeout(std::time::Duration::from_millis(50))
-            .open()
+            .open()?;
+        // Many USB–UART AT modems stay dormant until DTR is asserted.
+        let _ = port.write_data_terminal_ready(true);
+        Ok(port)
     }
 
     pub fn summary(&self) -> String {
